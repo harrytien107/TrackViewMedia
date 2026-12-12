@@ -151,4 +151,80 @@ describe('automatic metadata lookup scheduling', () => {
     expect(overlay.shadowRoot?.querySelector('.date')?.textContent).toContain('2026');
     expect(sendMessage).toHaveBeenCalledTimes(1);
   });
+
+  it('copies expanded view count from the tile button without toggling selection or navigating, and enables when views arrive', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const stored: Record<string, unknown> = {};
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: vi.fn(async (key: string | null) => key === null ? { ...stored } : { [key]: stored[key] }),
+          set: vi.fn(async (entries: Record<string, unknown>) => { Object.assign(stored, entries); }),
+          remove: vi.fn(async () => {}),
+        },
+        onChanged: { addListener: vi.fn() },
+      },
+      runtime: {
+        sendMessage: vi.fn(async () => ({ metadata: null, status: 'unavailable' })),
+        onMessage: { addListener: vi.fn() },
+      },
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, width: 190, height: 270, left: 0, top: 0, right: 190, bottom: 270,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    document.body.innerHTML =
+      '<a id="a1" href="/@chef/video/111"><img src="x" /><span data-e2e="video-views">1.2K</span><time datetime="2026-10-21T09:11:12+07:00"></time></a>' +
+      '<a id="a2" href="/@chef/video/222"><img src="x" /><time datetime="2026-10-21T09:11:12+07:00"></time></a>';
+    const parentClicks = vi.fn();
+    document.querySelector('#a1')!.addEventListener('click', parentClicks);
+
+    const module = await import('./index');
+    shutdown = module.stopTracking;
+    await vi.advanceTimersByTimeAsync(170);
+
+    const firstShadow = document.querySelector('#a1 [data-track-view-media="overlay"]')!.shadowRoot!;
+    const copyButton = firstShadow.querySelector<HTMLButtonElement>('.copy-views')!;
+    const selectButton = firstShadow.querySelector<HTMLButtonElement>('.selection')!;
+    expect(copyButton.disabled).toBe(false);
+    expect(copyButton.title).toBe('Copy views (1200)');
+
+    copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('1200');
+    expect(parentClicks).not.toHaveBeenCalled();
+    expect(selectButton.getAttribute('aria-pressed')).toBe('false');
+    expect(stored['selected:TikTok:111']).toBeUndefined();
+    expect(copyButton.dataset.copied).toBe('true');
+    expect(copyButton.textContent).toBe('✓');
+
+    await vi.advanceTimersByTimeAsync(1550);
+    expect(copyButton.dataset.copied).toBeUndefined();
+    expect(copyButton.querySelector('svg')).not.toBeNull();
+
+    const secondShadow = document.querySelector('#a2 [data-track-view-media="overlay"]')!.shadowRoot!;
+    const missingCopyButton = secondShadow.querySelector<HTMLButtonElement>('.copy-views')!;
+    expect(missingCopyButton.disabled).toBe(true);
+
+    const script = document.createElement('script');
+    script.type = 'application/json';
+    script.textContent = JSON.stringify({ ItemModule: { '222': { id: '222', stats: { playCount: 45678 } } } });
+    document.head.appendChild(script);
+    await vi.advanceTimersByTimeAsync(170);
+    expect(missingCopyButton.disabled).toBe(false);
+    expect(missingCopyButton.title).toBe('Copy views (45678)');
+
+    missingCopyButton.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith('45678');
+  });
 });

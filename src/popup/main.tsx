@@ -5,6 +5,7 @@ import { identityFromUrl } from '../shared/urls';
 import { datePrecision, localDate, mergeMetadata, parseUserDate } from '../shared/metadata';
 import { allSelections, clearSelections, saveSelection, saveVerifiedMetadata, SELECTED_PREFIX } from '../shared/storage';
 import { exportFilename, toCsv, toJson } from '../shared/export';
+import { copyText, formatViewsForCopy, formatViewsListForCopy } from '../shared/clipboard';
 import type { PageContext, VideoRecord } from '../shared/types';
 import './popup.css';
 
@@ -150,9 +151,38 @@ function App() {
     finally { setBusy(false); }
   }
 
+  async function copySingleViews(views: VideoRecord['views']) {
+    if (busy) return;
+    const formatted = formatViewsForCopy(views);
+    if (formatted === null) {
+      setStatus('No view count available to copy.');
+      return;
+    }
+    const ok = await copyText(formatted);
+    setStatus(ok ? `Copied views: ${formatted}` : 'Could not copy view count.');
+  }
+
+  async function copySelectedViews() {
+    if (!selections.length || busy) return;
+    const { text, copiedCount, missingCount } = formatViewsListForCopy(selections);
+    if (copiedCount === 0) {
+      setStatus('No view counts available in selected videos.');
+      return;
+    }
+    const ok = await copyText(text);
+    if (!ok) {
+      setStatus('Could not copy view counts.');
+      return;
+    }
+    const base = `Copied ${copiedCount} view count${copiedCount === 1 ? '' : 's'}`;
+    setStatus(missingCount > 0 ? `${base} (${missingCount} unavailable left blank).` : `${base}.`);
+  }
+
   const currentCount = selections.filter((record) =>
     record.platform === context?.platform && record.username.toLowerCase() === context.username.toLowerCase(),
   ).length;
+  const hasCopyableSelectedViews = selections.some((record) => formatViewsForCopy(record.views) !== null);
+  const inspectionCopyableViews = inspection ? formatViewsForCopy(inspection.record.views) : null;
 
   return (
     <main>
@@ -181,7 +211,16 @@ function App() {
           <span>Source: {inspection.record.date_source ?? 'unavailable'} · Precision: {inspection.record.date_precision ?? 'unavailable'}</span>
           <span>Views: {inspection.record.views === null ? 'unavailable' : inspection.record.views} · Source: {inspection.record.views_source ?? 'unavailable'}</span>
           <span>Embedded scripts checked: {inspection.diagnostics.scripts_checked}</span>
-          <button className="secondary select-video" disabled={busy} onClick={() => void selectVerified()}>Add to export</button>
+          <div className="inspection-actions">
+            <button className="secondary select-video" disabled={busy} onClick={() => void selectVerified()}>Add to export</button>
+            <button
+              className="secondary copy-video-views"
+              disabled={busy || inspectionCopyableViews === null}
+              onClick={() => void copySingleViews(inspection.record.views)}
+            >
+              Copy views
+            </button>
+          </div>
         </div>}
         <label className="date-label" htmlFor="manual-date">Date shown on the video</label>
         <div className="manual-row">
@@ -204,6 +243,7 @@ function App() {
           <button className="primary" disabled={!selections.length || busy} onClick={() => void exportRecords('csv')}>↓ Export CSV</button>
           <button className="secondary" disabled={!selections.length || busy} onClick={() => void exportRecords('json')}>↓ Export JSON</button>
         </div>
+        <button className="secondary copy-bulk" disabled={!hasCopyableSelectedViews || busy} onClick={() => void copySelectedViews()}>Copy selected views</button>
         <button className="clear" disabled={!selections.length || busy} onClick={() => void clear()}>Clear selection</button>
         <p role="status" className="status">{status}</p>
       </section>

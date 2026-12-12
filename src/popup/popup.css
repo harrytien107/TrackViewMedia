@@ -25,7 +25,8 @@ header p { color: #9fb0c4; font-size: 11px; margin: 0; }
 .verify-button { width: 100%; }
 .inspection { display: flex; flex-direction: column; gap: 5px; margin: 11px 0; font-size: 11px; color: #bccfdd; }
 .inspection strong { font-size: 14px; color: #f3f9fc; }
-.inspection .select-video { align-self: flex-start; margin-top: 3px; }
+.inspection-actions { display: flex; gap: 6px; margin-top: 3px; }
+.inspection-actions button { flex: 1; }
 .date-label { display: block; margin: 12px 0 6px; font-size: 12px; font-weight: 650; }
 .manual-row { display: flex; gap: 6px; }
 .manual-row input { flex: 1; min-width: 0; color: #f6fbff; background: #0b1725; border: 1px solid #52647a; border-radius: 7px; padding: 8px; font: 12px system-ui; }
@@ -34,6 +35,7 @@ header p { color: #9fb0c4; font-size: 11px; margin: 0; }
 .action-row { display: flex; gap: 8px; }
 button { font: 650 12px/1.2 inherit; cursor: pointer; border-radius: 8px; }
 .action-row button { flex: 1; padding: 11px 5px; font-family: inherit; font-size: 12px; font-weight: 700; }
+.copy-bulk { width: 100%; margin-top: 8px; padding: 10px 12px; font-family: inherit; font-size: 12px; font-weight: 700; }
 .primary { color: #071b1a; background: #6be0c4; border: 1px solid #6be0c4; }
 .secondary { color: #d7f6ef; background: #173c3f; border: 1px solid #45867b; }
 button:disabled { opacity: .42; cursor: not-allowed; }

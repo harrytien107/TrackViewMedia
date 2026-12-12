@@ -6,6 +6,7 @@ import { fetchVideoFromPage } from './page-fetch';
 import { contextFromUrl, identityFromUrl } from '../shared/urls';
 import { datePrecision, facebookTrackingMetadataFromScriptTexts, localDate, mergeMetadata, metadataFromPlatformId, metadataFromScriptTexts, metadataFromVideoHtml, youtubeProfileMetadataFromScriptTexts } from '../shared/metadata';
 import { allSelections, allVerifiedMetadata, removeSelection, saveSelection, saveVerifiedMetadata, selectionKey, updateSelectedMetadata, verifiedKey, SELECTED_PREFIX, VERIFIED_PREFIX } from '../shared/storage';
+import { copyText, formatViewsForCopy } from '../shared/clipboard';
 import type { Candidate, PageContext, PageFetchRequest, ResolveRequest, ResolveResponse, VideoMetadata, VideoRecord } from '../shared/types';
 
 const adapters = { Instagram: instagram, TikTok: tiktok, Facebook: facebook, YouTube: youtube };
@@ -19,6 +20,8 @@ const SCRIPT_SELECTOR = 'script:not([src])';
 let scripts: string[] = [];
 const FALLBACK_CONCURRENCY = 3;
 const FACEBOOK_PROFILE_GRACE_MS = 400;
+const COPY_FEEDBACK_MS = 1500;
+const COPY_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 5.5V3.5C10.5 2.67 9.83 2 9 2H3.5C2.67 2 2 2.67 2 3.5V9C2 9.83 2.67 10.5 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.5"/></svg>';
 let fallbackActive = 0;
 let scriptsVersion = 0;
 let facebookTrackingVersion = -1;
@@ -42,10 +45,13 @@ interface Overlay {
   host: HTMLDivElement;
   date: HTMLElement;
   views: HTMLElement;
+  copyViews: HTMLButtonElement;
   diagnostics: HTMLElement;
   selection: HTMLButtonElement;
   record: VideoRecord;
   lookupState: 'queued' | 'loading' | 'failed' | 'resolved';
+  copiedValue: string | null;
+  copyResetTimer: number | null;
 }
 
 function profileName(ctx: PageContext): string {
@@ -108,6 +114,23 @@ function render(overlay: Overlay): void {
   overlay.views.title = count === null ? 'No public view count found' :
     `${overlay.record.views_exact === false ? 'Abbreviated count (not exact)' : 'Exact count'}${overlay.record.views_source ? ` (source: ${overlay.record.views_source})` : ''}`;
   overlay.host.dataset.tvmViewsSource = overlay.record.views_source ?? 'unavailable';
+  const copyable = formatViewsForCopy(overlay.record.views);
+  overlay.copyViews.disabled = copyable === null;
+  if (overlay.copiedValue !== null) {
+    if (overlay.copyViews.dataset.copied !== 'true') {
+      overlay.copyViews.dataset.copied = 'true';
+      overlay.copyViews.textContent = '✓';
+    }
+    overlay.copyViews.title = `Copied ${overlay.copiedValue}`;
+    overlay.copyViews.setAttribute('aria-label', `Copied ${overlay.copiedValue}`);
+  } else {
+    if (overlay.copyViews.dataset.copied === 'true' || !overlay.copyViews.querySelector('svg')) {
+      delete overlay.copyViews.dataset.copied;
+      overlay.copyViews.innerHTML = COPY_ICON_SVG;
+    }
+    overlay.copyViews.title = copyable === null ? 'Views unavailable' : `Copy views (${copyable})`;
+    overlay.copyViews.setAttribute('aria-label', copyable === null ? 'Views unavailable' : `Copy view count (${copyable})`);
+  }
   const details = [
     `Date: ${overlay.record.date_precision ?? 'unavailable'} (${overlay.record.date_source ?? 'no source'})`,
     `Views: ${overlay.record.views_source ?? 'unavailable'}`,
@@ -137,19 +160,30 @@ function createOverlay(candidate: Candidate, record: VideoRecord): Overlay {
       .badge { display:block; background:rgba(10,18,29,.88); padding:3px 6px;
         border-radius:5px; box-sizing:border-box; white-space:nowrap; overflow:hidden;
         text-overflow:ellipsis; max-width:100%; pointer-events:auto; }
-      button { position:absolute;top:7px;right:7px;pointer-events:auto;cursor:pointer;
+      .views-row { display:flex; align-items:center; gap:5px; max-width:100%; }
+      .views-row .views { min-width:0; }
+      .copy-views { flex:0 0 auto; pointer-events:auto; cursor:pointer;
+        height:28px; min-width:30px; padding:0 8px; border-radius:7px;
+        border:1px solid rgba(255,255,255,.5); background:rgba(10,18,29,.9);
+        color:#fff; font:700 13px/1 system-ui,-apple-system,sans-serif;
+        display:inline-grid; place-items:center; box-sizing:border-box; }
+      .copy-views:hover:not(:disabled) { background:rgba(23,60,63,.95); border-color:rgba(107,224,196,.85); }
+      .copy-views[data-copied="true"] { background:#12a67a; border-color:#6be0c4; color:#fff; }
+      .copy-views:disabled { opacity:.45; cursor:not-allowed; }
+      .selection { position:absolute;top:7px;right:7px;pointer-events:auto;cursor:pointer;
         width:29px;height:29px;border-radius:8px;border:1px solid rgba(255,255,255,.9);
         background:rgba(8,16,26,.85);color:#fff;font:700 20px/1 system-ui;
         display:grid;place-items:center; }
-      button[aria-pressed="true"] { background:#12a67a; }
+      .selection[aria-pressed="true"] { background:#12a67a; }
       button:focus-visible {outline:3px solid #ffdf69;outline-offset:2px;}
     </style>
-    <div class="info"><span class="badge date"></span><span class="badge views"></span><span class="badge diagnostics" role="note" tabindex="0" aria-label="Metadata diagnostics">ⓘ</span></div>
-    <button type="button" aria-pressed="false"></button>`;
+    <button type="button" class="selection" aria-pressed="false"></button>
+    <div class="info"><span class="badge date"></span><div class="views-row"><span class="badge views"></span><button type="button" class="copy-views" aria-label="Copy view count"></button></div><span class="badge diagnostics" role="note" tabindex="0" aria-label="Metadata diagnostics">ⓘ</span></div>`;
   const date = shadow.querySelector<HTMLElement>('.date')!;
   const views = shadow.querySelector<HTMLElement>('.views')!;
+  const copyViews = shadow.querySelector<HTMLButtonElement>('.copy-views')!;
   const diagnostics = shadow.querySelector<HTMLElement>('.diagnostics')!;
-  const selection = shadow.querySelector<HTMLButtonElement>('button')!;
+  const selection = shadow.querySelector<HTMLButtonElement>('.selection')!;
   // Restore the original positioning when removing the badge.
   if (getComputedStyle(target).position === 'static') {
     target.dataset.tvmPosition = target.style.position;
@@ -157,8 +191,10 @@ function createOverlay(candidate: Candidate, record: VideoRecord): Overlay {
   }
   target.appendChild(host);
   const overlay: Overlay = {
-    anchor: candidate.anchor, tile: candidate.tile, target, host, date, views, diagnostics, selection, record,
+    anchor: candidate.anchor, tile: candidate.tile, target, host, date, views, copyViews, diagnostics, selection, record,
     lookupState: datePrecision(record) ? 'resolved' : (record.video_url ? 'queued' : 'failed'),
+    copiedValue: null,
+    copyResetTimer: null,
   };
   selection.addEventListener('click', (event) => {
     event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
@@ -174,15 +210,37 @@ function createOverlay(candidate: Candidate, record: VideoRecord): Overlay {
     for (const item of overlays.values()) if (selectionKey(item.record) === key) render(item);
     pumpFallback();
   });
+  copyViews.addEventListener('click', (event) => {
+    event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+    const value = formatViewsForCopy(overlay.record.views);
+    if (value === null) return;
+    void copyText(value).then((ok) => {
+      if (!ok || !overlay.host.isConnected) return;
+      if (overlay.copyResetTimer !== null) window.clearTimeout(overlay.copyResetTimer);
+      overlay.copiedValue = value;
+      render(overlay);
+      overlay.copyResetTimer = window.setTimeout(() => {
+        overlay.copyResetTimer = null;
+        overlay.copiedValue = null;
+        if (overlay.host.isConnected) render(overlay);
+      }, COPY_FEEDBACK_MS);
+    });
+  });
   // Prevent parent sites listening for mousedown/pointerdown from navigating.
-  for (const eventName of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'dblclick']) {
-    selection.addEventListener(eventName, (event) => { event.stopPropagation(); });
+  for (const button of [selection, copyViews]) {
+    for (const eventName of ['pointerdown', 'mousedown', 'mouseup', 'pointerup', 'dblclick']) {
+      button.addEventListener(eventName, (event) => { event.stopPropagation(); });
+    }
   }
   render(overlay);
   return overlay;
 }
 
 function removeOverlay(overlay: Overlay): void {
+  if (overlay.copyResetTimer !== null) {
+    window.clearTimeout(overlay.copyResetTimer);
+    overlay.copyResetTimer = null;
+  }
   overlay.host.remove();
   const other = Array.from(overlays.values()).some((v) => v !== overlay && v.target === overlay.target);
   if (!other && overlay.target.dataset.tvmPosition !== undefined) {

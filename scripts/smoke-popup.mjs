@@ -63,6 +63,7 @@ const sample = {
 };
 
 let browser;
+let context;
 try {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const executablePath = await findChromeExecutable();
@@ -70,7 +71,11 @@ try {
     headless: true,
     executablePath,
   });
-  const page = await browser.newPage({ viewport: { width: 400, height: 580 } });
+  context = await browser.newContext({
+    viewport: { width: 400, height: 580 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  const page = await context.newPage();
   await page.addInitScript(({ record, extensionManifest }) => {
     const state = { [`selected:${record.platform}:${record.video_id}`]: record };
     window.chrome = {
@@ -110,11 +115,20 @@ try {
   if (download.filename.endsWith('.json') !== true || actual.length !== 1 || actual[0].video_id !== sample.video_id) {
     throw new Error('Incorrect exported JSON');
   }
+  await page.getByRole('button', { name: 'Copy selected views' }).click();
+  await page.getByText('Copied 1 view count.').waitFor();
+  const copiedSelected = await page.evaluate(() => navigator.clipboard.readText());
+  if (copiedSelected !== '1200') {
+    throw new Error(`Expected clipboard "1200", got "${copiedSelected}"`);
+  }
   await page.getByRole('button', { name: 'Clear selection' }).click();
   await page.getByText('Selections cleared.').waitFor();
+  if (!(await page.getByRole('button', { name: 'Copy selected views' }).isDisabled())) {
+    throw new Error('Copy selected views should be disabled when selection is empty');
+  }
   if (pageErrors.length) throw new Error(`Popup runtime errors: ${pageErrors.join('; ')}`);
 
-  const videoPage = await browser.newPage({ viewport: { width: 400, height: 580 } });
+  const videoPage = await context.newPage();
   await videoPage.addInitScript((extensionManifest) => {
     const records = {};
     const listeners = [];
@@ -164,6 +178,12 @@ try {
   await videoPage.goto(`http://127.0.0.1:${server.address().port}/popup.html`);
   await videoPage.getByRole('button', { name: 'Verify Video' }).click();
   await videoPage.getByText(/^Source: video_page/).waitFor();
+  await videoPage.getByRole('button', { name: 'Copy views', exact: true }).click();
+  await videoPage.getByText('Copied views: 250').waitFor();
+  const copiedVideo = await videoPage.evaluate(() => navigator.clipboard.readText());
+  if (copiedVideo !== '250') {
+    throw new Error(`Expected clipboard "250", got "${copiedVideo}"`);
+  }
   await videoPage.getByLabel('Date shown on the video').fill('Nov 18');
   await videoPage.getByRole('button', { name: 'Save date' }).click();
   await videoPage.getByText('Manual date saved for this video with its stated precision.').waitFor();
@@ -178,8 +198,10 @@ try {
     throw new Error('Manual verification was not preserved in exported JSON');
   }
   if (videoErrors.length) throw new Error(`Video popup runtime errors: ${videoErrors.join('; ')}`);
-  console.log('Popup smoke test passed: profile, selection, JSON export, clear, video verification and manual correction.');
+  console.log('Popup smoke test passed: profile, selection, JSON export, copy views, clear, video verification and manual correction.');
 } finally {
+  await context?.close();
   await browser?.close();
+  server.closeAllConnections?.();
   await new Promise((done) => server.close(done));
 }
