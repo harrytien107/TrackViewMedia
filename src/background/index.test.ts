@@ -301,4 +301,53 @@ describe('tab-origin metadata fallback', () => {
     await Promise.all([instagram, tiktok]);
     vi.unstubAllGlobals();
   });
+
+  it('opens platform URLs only for GSMR HQ senders via chrome.tabs.create', async () => {
+    vi.resetModules();
+    let listener: ((request: unknown, sender: chrome.runtime.MessageSender,
+      respond: (value: unknown) => void) => boolean) | undefined;
+    const createTab = vi.fn(async () => ({}));
+    vi.stubGlobal('chrome', {
+      tabs: { create: createTab },
+      storage: { local: { get: vi.fn(), set: vi.fn() } },
+      runtime: { onMessage: { addListener: (fn: typeof listener) => { listener = fn; } } },
+    });
+    await import('./index');
+
+    const rejected = listener?.(
+      { type: 'open-urls', urls: ['https://www.instagram.com/ssam_kbbq/reels/'] },
+      { tab: { id: 3, index: 1 }, url: 'https://example.com/stats' } as chrome.runtime.MessageSender,
+      vi.fn(),
+    );
+    expect(rejected).toBe(false);
+    expect(createTab).not.toHaveBeenCalled();
+
+    const result = await new Promise<{ opened: number }>((resolve) =>
+      listener?.(
+        {
+          type: 'open-urls',
+          urls: [
+            'https://www.instagram.com/ssam_kbbq/reels/',
+            'https://www.youtube.com/@SSam-2026/shorts',
+          ],
+        },
+        { tab: { id: 3, index: 1 }, url: 'https://gsmr-hq.vercel.app/stats' } as chrome.runtime.MessageSender,
+        resolve as (value: unknown) => void,
+      ));
+
+    expect(result).toEqual({ opened: 2 });
+    expect(createTab).toHaveBeenNthCalledWith(1, {
+      url: 'https://www.instagram.com/ssam_kbbq/reels/',
+      active: true,
+      index: 2,
+      openerTabId: 3,
+    });
+    expect(createTab).toHaveBeenNthCalledWith(2, {
+      url: 'https://www.youtube.com/@SSam-2026/shorts',
+      active: false,
+      index: 3,
+      openerTabId: 3,
+    });
+    vi.unstubAllGlobals();
+  });
 });

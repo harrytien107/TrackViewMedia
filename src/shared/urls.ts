@@ -90,8 +90,11 @@ export function contextFromUrl(raw: string): PageContext | null {
       const video = identityFromUrl(raw, platform);
       return video ? { platform, username: '', kind: 'video' } : null;
     }
-    const profile = path.match(/^\/@([\w.-]+)\/shorts\/?$/i);
-    return profile ? { platform, username: profile[1], kind: 'profile' } : null;
+    const handleProfile = path.match(/^\/@([\w.-]+)(?:\/(?:shorts|featured))?\/?$/i);
+    if (handleProfile) return { platform, username: handleProfile[1], kind: 'profile' };
+    const channelProfile = path.match(/^\/(?:channel|c|user)\/([\w.-]+)(?:\/(?:shorts|featured))?\/?$/i);
+    if (channelProfile) return { platform, username: channelProfile[1], kind: 'profile' };
+    return null;
   }
   const video = identityFromUrl(raw, platform);
   if (video) return { platform, username: '', kind: 'video' };

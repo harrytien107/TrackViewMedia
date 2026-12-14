@@ -3,6 +3,7 @@ import { tiktok } from './adapters/tiktok';
 import { facebook } from './adapters/facebook';
 import { youtube } from './adapters/youtube';
 import { fetchVideoFromPage } from './page-fetch';
+import { isGsmrHost, startGsmrStats, stopGsmrStats } from './gsmr-stats';
 import { contextFromUrl, identityFromUrl } from '../shared/urls';
 import { datePrecision, facebookTrackingMetadataFromScriptTexts, localDate, mergeMetadata, metadataFromPlatformId, metadataFromScriptTexts, metadataFromVideoHtml, youtubeProfileMetadataFromScriptTexts } from '../shared/metadata';
 import { allSelections, allVerifiedMetadata, removeSelection, saveSelection, saveVerifiedMetadata, selectionKey, updateSelectedMetadata, verifiedKey, SELECTED_PREFIX, VERIFIED_PREFIX } from '../shared/storage';
@@ -21,7 +22,55 @@ let scripts: string[] = [];
 const FALLBACK_CONCURRENCY = 3;
 const FACEBOOK_PROFILE_GRACE_MS = 400;
 const COPY_FEEDBACK_MS = 1500;
-const COPY_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 5.5V3.5C10.5 2.67 9.83 2 9 2H3.5C2.67 2 2 2.67 2 3.5V9C2 9.83 2.67 10.5 3.5 10.5H5.5" stroke="currentColor" stroke-width="1.5"/></svg>';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const OVERLAY_CSS = `
+  :host { all: initial; }
+  .info { position:absolute; left:6px; bottom:6px; display:flex; flex-direction:column;
+    align-items:flex-start; gap:3px; max-width:calc(100% - 12px);
+    font:600 11px/1.4 system-ui,-apple-system,sans-serif; color:#fff; }
+  .badge { display:block; background:rgba(10,18,29,.88); padding:3px 6px;
+    border-radius:5px; box-sizing:border-box; white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; max-width:100%; pointer-events:auto; }
+  .views-row { display:flex; align-items:center; gap:5px; max-width:100%; }
+  .views-row .views { min-width:0; }
+  .copy-views { flex:0 0 auto; pointer-events:auto; cursor:pointer;
+    height:28px; min-width:30px; padding:0 8px; border-radius:7px;
+    border:1px solid rgba(255,255,255,.5); background:rgba(10,18,29,.9);
+    color:#fff; font:700 13px/1 system-ui,-apple-system,sans-serif;
+    display:inline-grid; place-items:center; box-sizing:border-box; }
+  .copy-views:hover:not(:disabled) { background:rgba(23,60,63,.95); border-color:rgba(107,224,196,.85); }
+  .copy-views[data-copied="true"] { background:#12a67a; border-color:#6be0c4; color:#fff; }
+  .copy-views:disabled { opacity:.45; cursor:not-allowed; }
+  .selection { position:absolute;top:7px;right:7px;pointer-events:auto;cursor:pointer;
+    width:29px;height:29px;border-radius:8px;border:1px solid rgba(255,255,255,.9);
+    background:rgba(8,16,26,.85);color:#fff;font:700 20px/1 system-ui;
+    display:grid;place-items:center; }
+  .selection[aria-pressed="true"] { background:#12a67a; }
+  button:focus-visible {outline:3px solid #ffdf69;outline-offset:2px;}
+`;
+
+function createCopyIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('width', '15');
+  svg.setAttribute('height', '15');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const rect = document.createElementNS(SVG_NS, 'rect');
+  rect.setAttribute('x', '5.5');
+  rect.setAttribute('y', '5.5');
+  rect.setAttribute('width', '8');
+  rect.setAttribute('height', '8');
+  rect.setAttribute('rx', '1.5');
+  rect.setAttribute('stroke', 'currentColor');
+  rect.setAttribute('stroke-width', '1.5');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', 'M10.5 5.5V3.5C10.5 2.67 9.83 2 9 2H3.5C2.67 2 2 2.67 2 3.5V9C2 9.83 2.67 10.5 3.5 10.5H5.5');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.5');
+  svg.append(rect, path);
+  return svg;
+}
 let fallbackActive = 0;
 let scriptsVersion = 0;
 let facebookTrackingVersion = -1;
@@ -126,7 +175,7 @@ function render(overlay: Overlay): void {
   } else {
     if (overlay.copyViews.dataset.copied === 'true' || !overlay.copyViews.querySelector('svg')) {
       delete overlay.copyViews.dataset.copied;
-      overlay.copyViews.innerHTML = COPY_ICON_SVG;
+      overlay.copyViews.replaceChildren(createCopyIcon());
     }
     overlay.copyViews.title = copyable === null ? 'Views unavailable' : `Copy views (${copyable})`;
     overlay.copyViews.setAttribute('aria-label', copyable === null ? 'Views unavailable' : `Copy view count (${copyable})`);
@@ -151,39 +200,33 @@ function createOverlay(candidate: Candidate, record: VideoRecord): Overlay {
   host.dataset.trackViewMedia = 'overlay';
   host.style.cssText = 'position:absolute!important;inset:0!important;width:100%!important;height:100%!important;pointer-events:none!important;z-index:2147483000!important;';
   const shadow = host.attachShadow({ mode: 'open' });
-  shadow.innerHTML = `
-    <style>
-      :host { all: initial; }
-      .info { position:absolute; left:6px; bottom:6px; display:flex; flex-direction:column;
-        align-items:flex-start; gap:3px; max-width:calc(100% - 12px);
-        font:600 11px/1.4 system-ui,-apple-system,sans-serif; color:#fff; }
-      .badge { display:block; background:rgba(10,18,29,.88); padding:3px 6px;
-        border-radius:5px; box-sizing:border-box; white-space:nowrap; overflow:hidden;
-        text-overflow:ellipsis; max-width:100%; pointer-events:auto; }
-      .views-row { display:flex; align-items:center; gap:5px; max-width:100%; }
-      .views-row .views { min-width:0; }
-      .copy-views { flex:0 0 auto; pointer-events:auto; cursor:pointer;
-        height:28px; min-width:30px; padding:0 8px; border-radius:7px;
-        border:1px solid rgba(255,255,255,.5); background:rgba(10,18,29,.9);
-        color:#fff; font:700 13px/1 system-ui,-apple-system,sans-serif;
-        display:inline-grid; place-items:center; box-sizing:border-box; }
-      .copy-views:hover:not(:disabled) { background:rgba(23,60,63,.95); border-color:rgba(107,224,196,.85); }
-      .copy-views[data-copied="true"] { background:#12a67a; border-color:#6be0c4; color:#fff; }
-      .copy-views:disabled { opacity:.45; cursor:not-allowed; }
-      .selection { position:absolute;top:7px;right:7px;pointer-events:auto;cursor:pointer;
-        width:29px;height:29px;border-radius:8px;border:1px solid rgba(255,255,255,.9);
-        background:rgba(8,16,26,.85);color:#fff;font:700 20px/1 system-ui;
-        display:grid;place-items:center; }
-      .selection[aria-pressed="true"] { background:#12a67a; }
-      button:focus-visible {outline:3px solid #ffdf69;outline-offset:2px;}
-    </style>
-    <button type="button" class="selection" aria-pressed="false"></button>
-    <div class="info"><span class="badge date"></span><div class="views-row"><span class="badge views"></span><button type="button" class="copy-views" aria-label="Copy view count"></button></div><span class="badge diagnostics" role="note" tabindex="0" aria-label="Metadata diagnostics">ⓘ</span></div>`;
-  const date = shadow.querySelector<HTMLElement>('.date')!;
-  const views = shadow.querySelector<HTMLElement>('.views')!;
-  const copyViews = shadow.querySelector<HTMLButtonElement>('.copy-views')!;
-  const diagnostics = shadow.querySelector<HTMLElement>('.diagnostics')!;
-  const selection = shadow.querySelector<HTMLButtonElement>('.selection')!;
+  const style = document.createElement('style');
+  style.textContent = OVERLAY_CSS;
+  const selection = document.createElement('button');
+  selection.type = 'button';
+  selection.className = 'selection';
+  selection.setAttribute('aria-pressed', 'false');
+  const info = document.createElement('div');
+  info.className = 'info';
+  const date = document.createElement('span');
+  date.className = 'badge date';
+  const viewsRow = document.createElement('div');
+  viewsRow.className = 'views-row';
+  const views = document.createElement('span');
+  views.className = 'badge views';
+  const copyViews = document.createElement('button');
+  copyViews.type = 'button';
+  copyViews.className = 'copy-views';
+  copyViews.setAttribute('aria-label', 'Copy view count');
+  viewsRow.append(views, copyViews);
+  const diagnostics = document.createElement('span');
+  diagnostics.className = 'badge diagnostics';
+  diagnostics.setAttribute('role', 'note');
+  diagnostics.tabIndex = 0;
+  diagnostics.setAttribute('aria-label', 'Metadata diagnostics');
+  diagnostics.textContent = 'ⓘ';
+  info.append(date, viewsRow, diagnostics);
+  shadow.append(style, selection, info);
   // Restore the original positioning when removing the badge.
   if (getComputedStyle(target).position === 'static') {
     target.dataset.tvmPosition = target.style.position;
@@ -514,6 +557,10 @@ function scheduleScan(): void {
 }
 
 async function initialize(): Promise<void> {
+  if (isGsmrHost()) {
+    await startGsmrStats();
+    return;
+  }
   try {
     for (const [key, metadata] of await allVerifiedMetadata()) verified.set(key, metadata);
     for (const record of await allSelections()) selected.set(selectionKey(record), record);
@@ -590,6 +637,7 @@ async function initialize(): Promise<void> {
 
 /** Used by tests; extension content scripts otherwise live as long as the document. */
 export function stopTracking(): void {
+  stopGsmrStats();
   pageObserver?.disconnect();
   if (locationPoll !== null) window.clearInterval(locationPoll);
   if (retryTimer !== null) window.clearTimeout(retryTimer);

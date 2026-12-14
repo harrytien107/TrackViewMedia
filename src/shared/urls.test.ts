@@ -18,6 +18,15 @@ describe('supported pages', () => {
     expect(contextFromUrl('https://www.youtube.com/@SSam-2026/shorts')).toEqual({
       platform: 'YouTube', username: 'SSam-2026', kind: 'profile',
     });
+    expect(contextFromUrl('https://www.youtube.com/@VietnamBible')).toEqual({
+      platform: 'YouTube', username: 'VietnamBible', kind: 'profile',
+    });
+    expect(contextFromUrl('https://www.youtube.com/@VietnamBible/featured')).toEqual({
+      platform: 'YouTube', username: 'VietnamBible', kind: 'profile',
+    });
+    expect(contextFromUrl('https://www.youtube.com/channel/UC1234567890')).toEqual({
+      platform: 'YouTube', username: 'UC1234567890', kind: 'profile',
+    });
   });
 
   it('keeps video IDs as strings and removes tracking parameters', () => {

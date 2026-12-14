@@ -522,8 +522,19 @@ function youtubeCandidateMetadata(node: Record<string, unknown>): VideoMetadata 
         });
       }
       if (text && (/(?:viewCountText|shortViewCountText|viewsText)/i.test(key) || /\bviews?\b/i.test(text))) {
-        const match = text.match(/\d[\d,.]*\s*[KMB]?/i);
-        if (match) metricFields(out, 'views', match[0]);
+        const direct = text.match(/(?:^|[\s,(•·-])(\d+(?:[.,]\d+)?\s*[KMB]|\d{1,3}(?:,\d{3})+|\d+)\s+(?:views?|lượt xem)\b/i);
+        if (direct) {
+          metricFields(out, 'views', direct[1]);
+        } else {
+          const worded = text.match(/(?:^|[\s,(•·-])(\d+(?:[.,]\d+)?)\s+(thousand|million|billion)\s+views?\b/i);
+          if (worded) {
+            const unit = worded[2][0].toUpperCase() === 'T' ? 'K' : worded[2][0].toUpperCase();
+            metricFields(out, 'views', `${worded[1]}${unit}`);
+          } else if (/(?:viewCountText|shortViewCountText|viewsText)/i.test(key)) {
+            const plain = text.match(/^\s*(\d+(?:[.,]\d+)?\s*[KMB]|\d{1,3}(?:,\d{3})+|\d+)\s*$/i);
+            if (plain) metricFields(out, 'views', plain[1]);
+          }
+        }
       }
       if (depth < 7 && child && typeof child === 'object') stack.push({ value: child, depth: depth + 1 });
     }

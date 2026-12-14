@@ -35,6 +35,13 @@ function visibleViewMetric(tile: HTMLElement): ReturnType<typeof parseMetric> | 
   return null;
 }
 
+function thumbnailAnchorFor(tile: HTMLElement, fallback: HTMLAnchorElement): HTMLAnchorElement {
+  if (fallback.querySelector('img, video, [role="img"], [style*="background-image"]')) return fallback;
+  const candidate = Array.from(tile.querySelectorAll<HTMLAnchorElement>('a[href*="/shorts/"]'))
+    .find((link) => link.querySelector('img, video, [role="img"], [style*="background-image"]'));
+  return candidate ?? fallback;
+}
+
 export const youtube = {
   platform: 'YouTube' as const,
   discover(): Candidate[] {
@@ -46,6 +53,7 @@ export const youtube = {
       const tile = tileFor(anchor);
       if (!identity || !tile || seen.has(tile)) continue;
       seen.add(tile);
+      const overlayTarget = thumbnailAnchorFor(tile, anchor);
       const metadata = metadataFromTile(tile, 'YouTube');
       const visibleMetric = visibleViewMetric(tile);
       if (visibleMetric) {
@@ -65,7 +73,7 @@ export const youtube = {
           break;
         }
       }
-      videos.push({ anchor, tile, overlayTarget: anchor, identity, metadata });
+      videos.push({ anchor: overlayTarget, tile, overlayTarget, identity, metadata });
     }
     return videos;
   },

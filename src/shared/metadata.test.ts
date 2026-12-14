@@ -402,4 +402,27 @@ describe('metadata extraction', () => {
       views: '1.2K', views_exact: false, views_source: 'tile',
     });
   });
+
+  it('does not misparse worded YouTube accessibility view counts or title digits as exact single-digit views', () => {
+    const payload = {
+      contents: [
+        {
+          shortsLockupViewModel: {
+            onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: '4j1wu2EfJy8' } } },
+            accessibilityText: 'Bún Chả restaurant, 2 thousand views - play Short',
+            overlayMetadata: { secondaryText: { content: '2K views' } },
+          },
+        },
+        {
+          shortsLockupViewModel: {
+            onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: 'HewlNwPzOmU' } } },
+            accessibilityText: 'Behind Banh Mi Pt. 2, 1.5K views - play Short',
+          },
+        },
+      ],
+    };
+    const found = youtubeProfileMetadataFromScriptTexts([`var ytInitialData = ${JSON.stringify(payload)};`]);
+    expect(found.get('4j1wu2EfJy8')).toMatchObject({ views: '2K', views_exact: false });
+    expect(found.get('HewlNwPzOmU')).toMatchObject({ views: '1.5K', views_exact: false });
+  });
 });

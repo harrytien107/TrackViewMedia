@@ -1,6 +1,6 @@
 import { identityFromUrl, platformForUrl } from '../shared/urls';
 import { datePrecision, mergeMetadata, metadataFromVideoHtml, verifiedCalendarDate, verifiedTimestamp } from '../shared/metadata';
-import type { PageFetchRequest, PageFetchResponse, Platform, ResolveRequest, ResolveResponse, VideoMetadata } from '../shared/types';
+import type { OpenUrlsRequest, OpenUrlsResponse, PageFetchRequest, PageFetchResponse, Platform, ResolveRequest, ResolveResponse, VideoMetadata } from '../shared/types';
 
 // A new cache namespace retries missing dates after upgrading the lookup strategy.
 const CACHE_PREFIX = 'metadata:v5:';
@@ -226,7 +226,52 @@ async function resolveMetadata(req: ResolveRequest, sender: chrome.runtime.Messa
   try { return await promise; } finally { pending.delete(cacheKey); }
 }
 
-chrome.runtime.onMessage.addListener((message: unknown, sender, respond: (value: ResolveResponse) => void) => {
+function validOpenUrlsMessage(value: unknown, sender: chrome.runtime.MessageSender): value is OpenUrlsRequest {
+  if (!value || typeof value !== 'object') return false;
+  const req = value as Partial<OpenUrlsRequest>;
+  if (req.type !== 'open-urls' || !Array.isArray(req.urls) || req.urls.length === 0 || req.urls.length > 8) return false;
+  try {
+    const senderUrl = sender.url ? new URL(sender.url) : null;
+    if (!senderUrl || senderUrl.origin !== 'https://gsmr-hq.vercel.app') return false;
+  } catch {
+    return false;
+  }
+  return req.urls.every((item) => {
+    if (typeof item !== 'string') return false;
+    try {
+      const parsed = new URL(item);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function openPlatformUrls(req: OpenUrlsRequest, sender: chrome.runtime.MessageSender): Promise<OpenUrlsResponse> {
+  const baseIndex = typeof sender.tab?.index === 'number' ? sender.tab.index + 1 : undefined;
+  const openerTabId = sender.tab?.id;
+  let opened = 0;
+  for (let i = 0; i < req.urls.length; i += 1) {
+    try {
+      await chrome.tabs.create({
+        url: req.urls[i],
+        active: i === 0,
+        ...(baseIndex !== undefined ? { index: baseIndex + i } : {}),
+        ...(openerTabId !== undefined ? { openerTabId } : {}),
+      });
+      opened += 1;
+    } catch {
+      // Continue opening remaining tabs if one fails.
+    }
+  }
+  return { opened };
+}
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, respond: (value: ResolveResponse | OpenUrlsResponse) => void) => {
+  if (validOpenUrlsMessage(message, sender)) {
+    void openPlatformUrls(message, sender).then(respond).catch(() => respond({ opened: 0 }));
+    return true;
+  }
   if (!validMessage(message)) return false;
   void resolveMetadata(message, sender).then(respond).catch(() => respond({ metadata: null, status: 'unavailable' }));
   return true;

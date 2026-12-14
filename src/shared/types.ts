@@ -80,3 +80,12 @@ export type PageFetchResponse = {
   metadata: VideoMetadata | null;
   diagnostic: string;
 };
+
+export type OpenUrlsRequest = {
+  type: 'open-urls';
+  urls: string[];
+};
+
+export type OpenUrlsResponse = {
+  opened: number;
+};

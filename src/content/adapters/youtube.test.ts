@@ -55,4 +55,22 @@ describe('YouTube Shorts adapter', () => {
     });
     vi.restoreAllMocks();
   });
+
+  it('prefers the thumbnail link over a title link when both appear inside a Shorts lockup', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, width: 208, height: 311, left: 0, top: 0, right: 208, bottom: 311,
+      toJSON: () => ({}),
+    } as DOMRect);
+    document.body.innerHTML = `
+      <ytm-shorts-lockup-view-model>
+        <a class="title-link" href="/shorts/4j1wu2EfJy8">Title</a>
+        <a class="thumb-link" href="/shorts/4j1wu2EfJy8"><img alt="Short" src="x"></a>
+        <div class="shortsLockupViewModelHostMetadataSubhead"><span>2K views</span></div>
+      </ytm-shorts-lockup-view-model>`;
+
+    const candidate = youtube.discover()[0];
+    expect(candidate.overlayTarget?.className).toBe('thumb-link');
+    expect(candidate.metadata).toMatchObject({ views: '2K', views_exact: false, views_source: 'tile' });
+    vi.restoreAllMocks();
+  });
 });
