@@ -42,4 +42,9 @@ button:disabled { opacity: .42; cursor: not-allowed; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 .clear { margin: 12px 0 0; padding: 5px 0; color: #c0cede; background: none; border: none; text-decoration: underline; font-family: inherit; font-size: 12px; }
 .status { color: #9ae9d4; min-height: 16px; margin: 7px 0 0; font-size: 11px; }
+.cache-section { margin: 4px 20px 14px; padding: 11px 14px; border-radius: 10px; border: 1px solid #2a3e52; background: #122031; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cache-info { min-width: 0; }
+.cache-info .eyebrow { margin: 0 0 3px; }
+.cache-info span { color: #b7cae0; font-size: 11px; display: block; }
+.clear-cache-btn { flex: 0 0 auto; padding: 7px 10px; font-family: inherit; font-size: 11px; font-weight: 700; white-space: nowrap; }
 footer { border-top: 1px solid #263748; padding: 12px 20px 16px; color: #8fa3b8; font-size: 11px; line-height: 1.5; }

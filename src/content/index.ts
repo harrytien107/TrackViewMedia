@@ -8,6 +8,7 @@ import { contextFromUrl, identityFromUrl } from '../shared/urls';
 import { datePrecision, facebookTrackingMetadataFromScriptTexts, localDate, mergeMetadata, metadataFromPlatformId, metadataFromScriptTexts, metadataFromVideoHtml, youtubeProfileMetadataFromScriptTexts } from '../shared/metadata';
 import { allSelections, allVerifiedMetadata, removeSelection, saveSelection, saveVerifiedMetadata, selectionKey, updateSelectedMetadata, verifiedKey, SELECTED_PREFIX, VERIFIED_PREFIX } from '../shared/storage';
 import { copyText, formatViewsForCopy } from '../shared/clipboard';
+import { profileKey, recordCapturedProfileVideos } from '../shared/captured-views';
 import type { Candidate, PageContext, PageFetchRequest, ResolveRequest, ResolveResponse, VideoMetadata, VideoRecord } from '../shared/types';
 
 const adapters = { Instagram: instagram, TikTok: tiktok, Facebook: facebook, YouTube: youtube };
@@ -83,6 +84,7 @@ let scanScheduled = false;
 let pageObserver: MutationObserver | null = null;
 let locationPoll: number | null = null;
 let retryTimer: number | null = null;
+let captureTimer: number | null = null;
 let verificationTimer: number | null = null;
 let verificationInFlight = false;
 let verificationPending = false;
@@ -363,6 +365,7 @@ async function fallback(overlay: Overlay): Promise<void> {
         response?.status === 'rate_limited' ? 'queued' : 'failed';
       render(item);
     }
+    if (response?.metadata) scheduleProfileCapture();
   } catch (error) {
     nextAttempt.set(key, Date.now() + 5 * 60_000);
     for (const item of overlays.values()) {
@@ -548,6 +551,22 @@ function scan(): void {
     }
   }
   pumpFallback();
+  if (ctx.kind === 'profile' && overlays.size > 0) scheduleProfileCapture();
+}
+
+function scheduleProfileCapture(): void {
+  if (captureTimer !== null) return;
+  captureTimer = window.setTimeout(() => {
+    captureTimer = null;
+    const ctx = contextFromUrl(location.href);
+    if (!ctx || ctx.kind !== 'profile') return;
+    const key = profileKey(ctx.platform, ctx.username);
+    if (!key) return;
+    const records = Array.from(overlays.values())
+      .map((item) => item.record)
+      .filter((record) => record.platform === ctx.platform && record.views !== null);
+    if (records.length) void recordCapturedProfileVideos(key, records).catch(() => {});
+  }, 400);
 }
 
 function scheduleScan(): void {
@@ -641,6 +660,8 @@ export function stopTracking(): void {
   pageObserver?.disconnect();
   if (locationPoll !== null) window.clearInterval(locationPoll);
   if (retryTimer !== null) window.clearTimeout(retryTimer);
+  if (captureTimer !== null) window.clearTimeout(captureTimer);
+  captureTimer = null;
   if (verificationTimer !== null) window.clearTimeout(verificationTimer);
   window.removeEventListener('popstate', scheduleScan);
   window.removeEventListener('hashchange', scheduleScan);

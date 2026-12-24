@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLIENT_LINKS_STORAGE_KEY,
+  foodieLinkKey,
   loadClientLinks,
   normalizeClientKey,
   normalizePlatformUrl,
@@ -9,9 +10,11 @@ import {
 } from './client-links';
 
 describe('client-links helpers', () => {
-  it('normalizes client names consistently', () => {
+  it('normalizes client and foodie keys consistently', () => {
     expect(normalizeClientKey('  Tungthit   Sizzling Steak ')).toBe('tungthit sizzling steak');
     expect(normalizeClientKey('SSAM')).toBe('ssam');
+    expect(foodieLinkKey('  lucyspalette_ ')).toBe('foodie:lucyspalette_');
+    expect(foodieLinkKey('huahua (Yuki)')).toBe('foodie:huahua (yuki)');
   });
 
   it('normalizes full URLs, bare domains, and @handles', () => {

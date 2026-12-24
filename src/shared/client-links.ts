@@ -35,6 +35,11 @@ export function normalizeClientKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+export function foodieLinkKey(foodieName: string): string {
+  const normalized = normalizeClientKey(foodieName);
+  return normalized ? `foodie:${normalized}` : '';
+}
+
 function isSafeHttpUrl(url: URL): boolean {
   return url.protocol === 'https:' || url.protocol === 'http:';
 }

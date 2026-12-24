@@ -77,7 +77,39 @@ try {
   });
   const page = await context.newPage();
   await page.addInitScript(({ record, extensionManifest }) => {
-    const state = { [`selected:${record.platform}:${record.video_id}`]: record };
+    const state = {
+      [`selected:${record.platform}:${record.video_id}`]: record,
+      'tvm_captured_profile_videos:v1': {
+        'Instagram:ssam_kbbq': [
+          {
+            video_id: 'ABC_12',
+            video_url: 'https://www.instagram.com/reel/ABC_12/',
+            platform: 'Instagram',
+            day: '2026-11-18',
+            utc_day: '2026-11-18',
+            date_label: '18 Nov 2026',
+            views_number: '1200',
+            views_display: '≈ 1.2K',
+            views_exact: false,
+            caption: 'Korean BBQ',
+            updated_at: 1000,
+          },
+          {
+            video_id: 'DEF_34',
+            video_url: 'https://www.instagram.com/reel/DEF_34/',
+            platform: 'Instagram',
+            day: '2026-11-20',
+            utc_day: '2026-11-20',
+            date_label: '20 Nov 2026',
+            views_number: '3400',
+            views_display: '≈ 3.4K',
+            views_exact: false,
+            caption: 'BBQ 2',
+            updated_at: 1001,
+          },
+        ],
+      },
+    };
     window.chrome = {
       runtime: { getManifest: () => extensionManifest },
       tabs: {
@@ -86,8 +118,10 @@ try {
       },
       storage: {
         local: {
-          get: async () => ({ ...state }),
-          remove: async (keys) => { for (const key of keys) delete state[key]; },
+          get: async (key) => key === null ? { ...state } : { [key]: state[key] },
+          remove: async (keys) => {
+            for (const key of Array.isArray(keys) ? keys : [keys]) delete state[key];
+          },
         },
         onChanged: { addListener() {}, removeListener() {} },
       },
@@ -125,6 +159,12 @@ try {
   await page.getByText('Selections cleared.').waitFor();
   if (!(await page.getByRole('button', { name: 'Copy selected views' }).isDisabled())) {
     throw new Error('Copy selected views should be disabled when selection is empty');
+  }
+  await page.getByText('2 videos across 1 profile').waitFor();
+  await page.getByRole('button', { name: 'Clear cache' }).click();
+  await page.getByText('Auto-fill cache cleared (saved links kept).').waitFor();
+  if (!(await page.getByRole('button', { name: 'Clear cache' }).isDisabled())) {
+    throw new Error('Clear cache should be disabled after clearing cache');
   }
   if (pageErrors.length) throw new Error(`Popup runtime errors: ${pageErrors.join('; ')}`);
 

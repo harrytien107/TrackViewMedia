@@ -6,6 +6,7 @@ import { datePrecision, localDate, mergeMetadata, parseUserDate } from '../share
 import { allSelections, clearSelections, saveSelection, saveVerifiedMetadata, SELECTED_PREFIX } from '../shared/storage';
 import { exportFilename, toCsv, toJson } from '../shared/export';
 import { copyText, formatViewsForCopy, formatViewsListForCopy } from '../shared/clipboard';
+import { CAPTURED_VIDEOS_STORAGE_KEY, clearCapturedProfiles, countCapturedStats, loadCapturedProfiles } from '../shared/captured-views';
 import type { PageContext, VideoRecord } from '../shared/types';
 import './popup.css';
 
@@ -35,6 +36,7 @@ function App() {
   const [videoTab, setVideoTab] = useState<{ id: number; url: string } | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [manualDate, setManualDate] = useState('');
+  const [cacheStats, setCacheStats] = useState<{ profiles: number; videos: number }>({ profiles: 0, videos: 0 });
 
   useEffect(() => {
     let active = true;
@@ -55,9 +57,16 @@ function App() {
     const reload = () => void allSelections().then((records) => {
       if (active) setSelections(records);
     }).catch(() => { if (active) setStatus('Cannot read local selections.'); });
+    const reloadCache = () => void loadCapturedProfiles().then((map) => {
+      if (active) setCacheStats(countCapturedStats(map));
+    }).catch(() => {});
     reload();
+    reloadCache();
     const handler: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
-      if (area === 'local' && Object.keys(changes).some((key) => key.startsWith(SELECTED_PREFIX))) reload();
+      if (area !== 'local') return;
+      const keys = Object.keys(changes);
+      if (keys.some((key) => key.startsWith(SELECTED_PREFIX))) reload();
+      if (keys.includes(CAPTURED_VIDEOS_STORAGE_KEY)) reloadCache();
     };
     chrome.storage.onChanged.addListener(handler);
     return () => { active = false; chrome.storage.onChanged.removeListener(handler); };
@@ -88,6 +97,20 @@ function App() {
     try { await clearSelections(); setSelections([]); setStatus('Selections cleared.'); }
     catch { setStatus('Could not clear selections.'); }
     finally { setBusy(false); }
+  }
+
+  async function clearCache() {
+    if (!cacheStats.videos || busy) return;
+    setBusy(true);
+    try {
+      await clearCapturedProfiles();
+      setCacheStats({ profiles: 0, videos: 0 });
+      setStatus('Auto-fill cache cleared (saved links kept).');
+    } catch {
+      setStatus('Could not clear auto-fill cache.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function verify() {
@@ -246,6 +269,25 @@ function App() {
         <button className="secondary copy-bulk" disabled={!hasCopyableSelectedViews || busy} onClick={() => void copySelectedViews()}>Copy selected views</button>
         <button className="clear" disabled={!selections.length || busy} onClick={() => void clear()}>Clear selection</button>
         <p role="status" className="status">{status}</p>
+      </section>
+
+      <section className="cache-section" aria-label="Auto-fill cache">
+        <div className="cache-info">
+          <p className="eyebrow">AUTO-FILL CACHE</p>
+          <span>
+            {cacheStats.videos > 0
+              ? `${cacheStats.videos} video${cacheStats.videos === 1 ? '' : 's'} across ${cacheStats.profiles} profile${cacheStats.profiles === 1 ? '' : 's'}`
+              : 'No cached profile videos'}
+          </span>
+        </div>
+        <button
+          className="secondary clear-cache-btn"
+          disabled={cacheStats.videos === 0 || busy}
+          title="Clear cached profile videos (keeps saved client & foodie links)"
+          onClick={() => void clearCache()}
+        >
+          Clear cache
+        </button>
       </section>
 
       <footer>Dates include their source and precision. View counts may be abbreviated.</footer>
